@@ -50,13 +50,13 @@ def verify_crc(archive):
 
 def package_hint(entries):
     names = {entry.filename.casefold() for entry in entries if not entry.is_dir()}
-    solution = {"solution.xml", "customizations.xml"} <= names
-    legacy = "manifest.json" in names and any(
+    if "solution.xml" in names:
+        return "dataverse-solution"
+    if "manifest.json" in names and any(
         name.startswith("microsoft.flow/flows/") for name in names
-    )
-    if solution == legacy:
-        return "unknown"
-    return "dataverse-solution" if solution else "legacy-flow-package"
+    ):
+        return "legacy-flow-package"
+    return "unknown"
 
 
 def reject_json_constant(value):
@@ -130,9 +130,11 @@ def main():
     try:
         with ZipFile(args.archive) as archive:
             entries = checked_entries(archive)
+            hint = package_hint(entries)
+            if hint == "dataverse-solution":
+                raise ValueError("Dataverse solution ZIPs are out of scope. Use a non-solution Package (.zip) export.")
             if args.command in ("inspect", "validate"):
                 verify_crc(archive)
-                hint = package_hint(entries)
                 report = {
                     "format_hint": hint,
                     "entries": [
