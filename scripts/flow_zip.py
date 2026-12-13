@@ -9,6 +9,8 @@ from copy import copy
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
+from legacy_flow import inspect_legacy
+
 
 MAX_ENTRIES = 2_000
 MAX_BYTES = 128 * 1024 * 1024
@@ -112,6 +114,8 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     inspect = commands.add_parser("inspect")
     inspect.add_argument("archive", type=Path)
+    validate = commands.add_parser("validate", help="check legacy flow definitions and references")
+    validate.add_argument("archive", type=Path)
     entry = commands.add_parser("copy-entry")
     entry.add_argument("archive", type=Path)
     entry.add_argument("entry")
@@ -126,14 +130,24 @@ def main():
     try:
         with ZipFile(args.archive) as archive:
             entries = checked_entries(archive)
-            if args.command == "inspect":
+            if args.command in ("inspect", "validate"):
                 verify_crc(archive)
+                hint = package_hint(entries)
                 report = {
-                    "format_hint": package_hint(entries),
+                    "format_hint": hint,
                     "entries": [
                         {"name": item.filename, "size": item.file_size} for item in entries
                     ],
                 }
+                if hint == "legacy-flow-package":
+                    files = {item.filename for item in entries if not item.is_dir()}
+                    report["flows"], report["validation_errors"] = inspect_legacy(archive, files)
+                if args.command == "validate":
+                    if hint != "legacy-flow-package":
+                        raise ValueError(f"Legacy flow validation is unavailable for format: {hint}.")
+                    for error in report["validation_errors"]:
+                        print(f"Error: {error}", file=sys.stderr)
+                    return int(bool(report["validation_errors"]))
                 print(json.dumps(report, indent=2))
             elif args.command == "copy-entry":
                 info = archive.getinfo(args.entry)
